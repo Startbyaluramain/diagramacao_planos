@@ -474,6 +474,18 @@
       color: #333333;
       break-inside: avoid;
     }
+
+    .aviso-tempo {
+      margin: 6px 0 14px 0;
+      padding: 7px 12px;
+      background: #f8fafc;
+      border-left: 3px solid #94a3b8;
+      border-radius: 0 6px 6px 0;
+      font-size: 8.8pt;
+      color: #475569;
+      line-height: 1.4;
+      break-inside: avoid;
+    }    
   </style>
 </head>
 <body class="{{ nivel|lower }}-{{ trilha|lower }}">
@@ -585,6 +597,9 @@
         <td>
           <div class="conteudo-percurso">
             <h1 class="titulo-percurso">Percurso da Aula</h1>
+            <p class="aviso-tempo">
+            <strong>Gestão do tempo:</strong> as sugestões de tempo das etapas somam <strong>40 minutos</strong>; os outros <strong>10 minutos</strong> são reservados para a gestão de sala de aula (organização da turma, acesso aos dispositivos e transições).
+            </p>
 
             <!-- 1. PONTO DE PARTIDA + REFLEXÃO INICIAL (2 COLUNAS) -->
             <div class="grid-2 nao-quebrar" style="align-items:start;">

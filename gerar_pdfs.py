@@ -1,5 +1,6 @@
 import base64
 import re
+import unicodedata
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote
@@ -14,6 +15,7 @@ PASTA_ENTRADA = Path("entrada_md")
 PASTA_SAIDA = Path("saida_pdf")
 PASTA_TEMPLATES = Path("templates")
 PASTA_ASSETS = Path("assets")
+SUFIXO_COMPLEMENTAR = "_atividades"  # Ex.: aula1_4717_atividades.md
 
 PASTA_SAIDA.mkdir(exist_ok=True)
 
@@ -50,7 +52,6 @@ def processar_imagem_conteudo(
     if not caminho.exists():
         return ""
 
-    # SVGs são vetoriais: não passam pelo Pillow
     if caminho.suffix.lower() == ".svg":
         return caminho_para_data_uri(caminho)
 
@@ -83,7 +84,7 @@ def processar_imagem_conteudo(
 
 
 def embutir_imagens_locais(texto_md: str, pasta_md: Path) -> str:
-    """Localiza imagens em Markdown, valida/otimiza com Pillow e converte para Data URI."""
+    """Aceita caminho relativo à pasta do .md ou à raiz do projeto, valida e embute."""
     padrao_img = re.compile(r"!\[(.*?)\]\((?!https?://|data:)(.*?)\)")
     linhas_processadas = []
 
@@ -93,14 +94,13 @@ def embutir_imagens_locais(texto_md: str, pasta_md: Path) -> str:
 
         def substituir(match):
             alt = match.group(1)
-            caminho_bruto = unquote(match.group(2).strip().strip("<>"))
             caminho_limpo = unquote(match.group(2).strip().strip("<>")).replace("\\", "/")
             arq_img = (pasta_md / caminho_limpo).resolve()
             if not arq_img.exists():
                 arq_img = Path(caminho_limpo).resolve()
 
             if not arq_img.exists():
-                print(f"  ❌ Imagem não encontrada: {caminho_bruto} (esperada em {arq_img})")
+                print(f"  ❌ Imagem não encontrada: {caminho_limpo}")
                 return match.group(0)
 
             data_uri = processar_imagem_conteudo(
@@ -115,16 +115,110 @@ def embutir_imagens_locais(texto_md: str, pasta_md: Path) -> str:
     return "\n".join(linhas_processadas)
 
 
+def normalizar_listas_md(texto: str) -> str:
+    """Garante linha em branco antes de listas com marcadores para renderizar <ul> corretamente."""
+    linhas = texto.splitlines()
+    resultado = []
+    for linha in linhas:
+        eh_item_lista = bool(re.match(r"^\s*[-*]\s+", linha))
+        if eh_item_lista and resultado:
+            anterior = resultado[-1]
+            anterior_eh_lista = bool(re.match(r"^\s*[-*]\s+", anterior))
+            if (
+                anterior.strip()
+                and not anterior_eh_lista
+                and not anterior.lstrip().startswith(("#", "|", ">"))
+            ):
+                resultado.append("")
+        resultado.append(linha)
+    return "\n".join(resultado)
+
+
 def md_para_html(texto: str) -> str:
     if not texto or not texto.strip():
         return ""
+    texto_normalizado = normalizar_listas_md(texto.strip())
     return markdown.markdown(
-        texto.strip(),
+        texto_normalizado,
         extensions=["tables", "fenced_code", "nl2br"],
     )
 
 
+def converter_blocos_em_tabela_html(texto_md: str) -> str:
+    """Converte blocos [Atividade] / [Orientações] em tabela HTML automaticamente."""
+    linhas = texto_md.splitlines()
+    saida = []
+    linhas_tabela = []
+    estado = None  # "atv" | "ori" | None
+    atv_buf = []
+    ori_buf = []
+
+    def fechar_linha():
+        nonlocal atv_buf, ori_buf
+        if atv_buf or ori_buf:
+            linhas_tabela.append(
+                ("\n".join(atv_buf).strip(), "\n".join(ori_buf).strip())
+            )
+            atv_buf, ori_buf = [], []
+
+    def fechar_tabela():
+        nonlocal estado
+        fechar_linha()
+        if linhas_tabela:
+            corpo = "".join(
+                f"<tr><td>{md_para_html(a)}</td><td>{md_para_html(o)}</td></tr>"
+                for a, o in linhas_tabela
+            )
+            tabela_html = (
+                "<table><thead><tr>"
+                "<th>Atividades</th><th>Orientações</th>"
+                f"</tr></thead><tbody>{corpo}</tbody></table>"
+            )
+            saida.append("")
+            saida.append(tabela_html)
+            saida.append("")
+            linhas_tabela.clear()
+        estado = None
+
+    for linha in linhas:
+        if re.match(r"^\s*\[atividades?\]\s*$", linha, re.IGNORECASE):
+            fechar_linha()
+            estado = "atv"
+            continue
+
+        if re.match(r"^\s*\[orienta[çc][õo]es?\]\s*$", linha, re.IGNORECASE):
+            estado = "ori"
+            continue
+
+        if re.match(r"^\s*\[fim(?:\s+da\s+tabela)?\]\s*$", linha, re.IGNORECASE):
+            fechar_tabela()
+            continue
+
+        # Fecha a tabela automaticamente se vier uma citação (>) ou subtítulo (#) após Orientações
+        if estado == "ori" and re.match(r"^\s*(>|#{1,6}\s)", linha):
+            fechar_tabela()
+            saida.append(linha)
+            continue
+
+        if estado == "atv":
+            atv_buf.append(linha)
+        elif estado == "ori":
+            ori_buf.append(linha)
+        else:
+            saida.append(linha)
+
+    fechar_tabela()
+    return "\n".join(saida)
+
+
+def limpar_unicode_md(texto: str) -> str:
+    """Normaliza acentos (NFC) e remove caracteres invisíveis de copiar/colar."""
+    texto_nfc = unicodedata.normalize("NFC", texto)
+    return re.sub(r"[\u200b-\u200d\u2060\ufeff]", "", texto_nfc)
+
+
 def extrair_secoes(corpo_md: str, pasta_md: Path) -> dict:
+    corpo_limpo = limpar_unicode_md(corpo_md)
     secoes = {}
     chave_atual = None
     buffer = []
@@ -151,10 +245,10 @@ def extrair_secoes(corpo_md: str, pasta_md: Path) -> dict:
         "como verificar se os estudantes alcançaram o objetivo da aula?": "verificacao_aprendizagem",
     }
 
-    for linha in corpo_md.splitlines():
-        match = re.match(r"^(#{2,3})\s+(.+?)\s*$", linha)
+    for linha in corpo_limpo.splitlines():
+        match = re.match(r"^\s*(#{2,3})\s+(.+?)\s*$", linha)
         if match:
-            titulo_limpo = match.group(2).strip().lower()
+            titulo_limpo = re.sub(r"\*+", "", match.group(2)).strip().lower()
             if titulo_limpo in mapa_chaves:
                 if chave_atual:
                     secoes[chave_atual] = "\n".join(buffer).strip()
@@ -174,9 +268,12 @@ def extrair_secoes(corpo_md: str, pasta_md: Path) -> dict:
 
 
 def extrair_secoes_efai(corpo_md: str, pasta_md: Path) -> dict:
-    """Separa apenas pelos cabeçalhos ## para preservar ### e #### dentro de Momento plataforma."""
+    """Separa pelos cabeçalhos ## e absorve '## Atividade(s) ...' dentro de Momento plataforma."""
+    corpo_limpo = limpar_unicode_md(corpo_md)
+
     mapa_chaves = {
         "habilidade bncc": "habilidade",
+        "habilidades bncc": "habilidade",
         "habilidade": "habilidade",
         "habilidades": "habilidade",
         "objetivo de aprendizagem": "objetivo",
@@ -193,14 +290,27 @@ def extrair_secoes_efai(corpo_md: str, pasta_md: Path) -> dict:
     secoes_raw = {}
     chave_atual = None
 
-    for linha in corpo_md.splitlines():
-        match = re.match(r"^##\s+(.+?)\s*$", linha)
+    for linha in corpo_limpo.splitlines():
+        match = re.match(r"^\s*##\s+(.+?)\s*$", linha)
         if match:
-            titulo_limpo = match.group(1).strip().lower()
-            chave_atual = mapa_chaves.get(titulo_limpo)
-            if chave_atual:
-                secoes_raw[chave_atual] = []
+            titulo_original = re.sub(r"\*+", "", match.group(1)).strip().rstrip(":")
+            titulo_limpo = titulo_original.lower()
+
+            if titulo_limpo in mapa_chaves:
+                chave_atual = mapa_chaves[titulo_limpo]
+                secoes_raw.setdefault(chave_atual, [])
+                continue
+
+            # Incorpora "## Atividade(s) X - Aplicando conhecimentos" dentro de Momento plataforma
+            if re.match(r"^atividades?\b", titulo_limpo):
+                chave_atual = "momento_plataforma"
+                secoes_raw.setdefault(chave_atual, [])
+                secoes_raw[chave_atual].append(f"\n### {titulo_original}")
+                continue
+
+            chave_atual = None
             continue
+
         if chave_atual:
             secoes_raw[chave_atual].append(linha)
 
@@ -210,9 +320,22 @@ def extrair_secoes_efai(corpo_md: str, pasta_md: Path) -> dict:
         if not texto_md:
             continue
         texto_md = embutir_imagens_locais(texto_md, pasta_md)
+        if chave == "momento_plataforma":
+            texto_md = converter_blocos_em_tabela_html(texto_md)
         secoes_html[chave] = md_para_html(texto_md)
 
     return secoes_html
+
+
+def mesclar_secoes_efai(secoes_base: dict, secoes_comp: dict) -> dict:
+    """Mescla o .md complementar ao principal (concatenando seções repetidas como Momento plataforma)."""
+    resultado = dict(secoes_base)
+    for chave, html_comp in secoes_comp.items():
+        if chave in resultado and resultado[chave]:
+            resultado[chave] = f"{resultado[chave]}\n{html_comp}"
+        else:
+            resultado[chave] = html_comp
+    return resultado
 
 
 def selecionar_assets(nivel: str, trilha: str) -> dict:
@@ -253,17 +376,30 @@ def processar_todos():
     template_padrao = env.get_template("plano.html")
     template_efai = env.get_template("plano_efai.html")
 
-    arquivos_md = sorted(PASTA_ENTRADA.rglob("*.md"))
-    if not arquivos_md:
+    todos_mds = sorted(PASTA_ENTRADA.rglob("*.md"))
+    if not todos_mds:
         print(f"Nenhum arquivo .md encontrado em {PASTA_ENTRADA.resolve()}")
         return
+
+    sufixo_completo = f"{SUFIXO_COMPLEMENTAR}.md"
+    arquivos_md = [a for a in todos_mds if not a.name.lower().endswith(sufixo_completo)]
+    arquivos_comp = [a for a in todos_mds if a.name.lower().endswith(sufixo_completo)]
+
+    # Alerta se houver arquivo complementar sem o .md principal correspondente
+    for comp in arquivos_comp:
+        nome_principal = comp.name[:-len(sufixo_completo)] + ".md"
+        if not (comp.parent / nome_principal).exists():
+            print(
+                f"⚠️  Arquivo complementar sem plano principal: {comp.relative_to(PASTA_ENTRADA)} "
+                f"(esperado: {nome_principal})"
+            )
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
 
         for arquivo in arquivos_md:
-            post = frontmatter.load(arquivo)
+            post = frontmatter.load(arquivo, encoding="utf-8-sig")
             meta = post.metadata
 
             nivel = (meta.get("nivel") or "EFAF").strip().upper()
@@ -271,8 +407,23 @@ def processar_todos():
             tempos = meta.get("tempos") or {}
             assets = selecionar_assets(nivel, trilha)
 
+            mesclado = False
             if nivel == "EFAI":
                 secoes = extrair_secoes_efai(post.content, arquivo.parent)
+
+                arquivo_comp = arquivo.with_name(f"{arquivo.stem}{SUFIXO_COMPLEMENTAR}.md")
+                if arquivo_comp.exists():
+                    post_comp = frontmatter.load(arquivo_comp, encoding="utf-8-sig")
+                    secoes_comp = extrair_secoes_efai(post_comp.content, arquivo_comp.parent)
+                    secoes = mesclar_secoes_efai(secoes, secoes_comp)
+                    mesclado = True
+
+                if not secoes:
+                    print(
+                        f"  ⚠️  Nenhuma seção '##' reconhecida em {arquivo.name} "
+                        f"(conteúdo lido: {len(post.content)} caracteres)."
+                    )
+
                 html_renderizado = template_efai.render(
                     meta=meta,
                     tempos=tempos,
@@ -293,6 +444,17 @@ def processar_todos():
             page.set_content(html_renderizado, wait_until="networkidle")
             page.evaluate("() => document.fonts.ready")
 
+            # Libera quebra de página apenas em linhas de tabela muito altas
+            page.evaluate("""
+                () => {
+                    document.querySelectorAll('.momento-plataforma tbody tr').forEach(tr => {
+                        if (tr.getBoundingClientRect().height > 260) {
+                            tr.classList.add('linha-longa');
+                        }
+                    });
+                }
+            """)
+
             # Auto-balanceamento: evita página final "órfã" com poucas linhas
             page.evaluate("""
                 () => {
@@ -309,20 +471,30 @@ def processar_todos():
             caminho_pdf = (PASTA_SAIDA / caminho_relativo).with_suffix(".pdf")
             caminho_pdf.parent.mkdir(parents=True, exist_ok=True)
 
-            page.pdf(
-                path=str(caminho_pdf),
-                format="A4",
-                print_background=True,
-                display_header_footer=False,
-                margin={
-                    "top": "0mm",
-                    "bottom": "0mm",
-                    "left": "0mm",
-                    "right": "0mm",
-                },
-            )
+            try:
+                page.pdf(
+                    path=str(caminho_pdf),
+                    format="A4",
+                    print_background=True,
+                    display_header_footer=False,
+                    margin={
+                        "top": "0mm",
+                        "bottom": "0mm",
+                        "left": "0mm",
+                        "right": "0mm",
+                    },
+                )
+            except PermissionError:
+                print(
+                    f"  ⚠️  PDF aberto em outro programa (feche e rode de novo): {caminho_pdf.name}"
+                )
+                continue
 
-            info_tipo = "EFAI" if nivel == "EFAI" else f"{nivel} | {trilha}"
+            if nivel == "EFAI":
+                info_tipo = "EFAI + atividades" if mesclado else "EFAI"
+            else:
+                info_tipo = f"{nivel} | {trilha}"
+
             print(f"Gerado: {caminho_pdf.relative_to(PASTA_SAIDA)} [{info_tipo}]")
 
         browser.close()

@@ -44,7 +44,7 @@
       display: block;
     }
 
-  .rodape-fixo {
+    .rodape-fixo {
       position: fixed;
       bottom: 0;
       left: 0;
@@ -163,6 +163,7 @@
       gap: 10px;
       margin: 20px 0 9px 0;
       break-after: avoid;
+      page-break-after: avoid;
     }
 
     .bloco-curriculo .secao-header {
@@ -228,6 +229,19 @@
       margin-bottom: 0;
     }
 
+    /* Aviso de gestão de tempo */
+    .aviso-tempo {
+      margin: 14px 0 6px 0;
+      padding: 8px 12px;
+      background: #f3f8fc;
+      border-left: 3px solid #0098d9;
+      border-radius: 0 6px 6px 0;
+      font-size: 8.8pt;
+      color: #3f4654;
+      line-height: 1.45;
+      break-inside: avoid;
+    }
+
     /* Aviso fixo do Momento plataforma */
     .texto-fixo-plataforma {
       margin: 0 0 14px 0;
@@ -241,15 +255,17 @@
 
     /* Conteúdo dentro do Momento Plataforma */
     .momento-plataforma h3 {
-      display: inline-block;
+      display: block;
+      width: fit-content;
       background: #e5f1f0;
       color: #52a447;
       font-weight: 700;
       font-size: 10.5pt;
       padding: 4px 12px;
       border-radius: 6px;
-      margin: 16px 0 8px 0;
+      margin: 16px 0 10px 0;
       break-after: avoid;
+      page-break-after: avoid;
     }
 
     .momento-plataforma h4 {
@@ -258,14 +274,21 @@
       color: #0098d9;
       margin: 18px 0 8px 0;
       break-after: avoid;
+      page-break-after: avoid;
     }
 
     /* Tabela Atividades | Orientações */
     .momento-plataforma table {
       width: 100%;
       border-collapse: collapse;
-      margin: 12px 0 14px 0;
-      font-size: 9.5pt;
+      margin: 10px 0 14px 0;
+      font-size: 9pt;
+      line-height: 1.38;
+      break-inside: auto;
+    }
+
+    .momento-plataforma thead {
+      display: table-header-group;
     }
 
     .momento-plataforma th {
@@ -273,12 +296,12 @@
       color: #111111;
       font-weight: 700;
       text-align: center;
-      padding: 10px 12px;
+      padding: 9px 10px;
       border: 1.2px solid #8ea8f8;
     }
 
     .momento-plataforma td {
-      padding: 10px 12px;
+      padding: 8px 10px;
       border: 1.2px solid #8ea8f8;
       vertical-align: top;
       width: 50%;
@@ -286,14 +309,55 @@
 
     .momento-plataforma tr {
       break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    /* Linhas muito altas podem fluir para a página seguinte sem deixar buraco */
+    .momento-plataforma tr.linha-longa,
+    .momento-plataforma tr.linha-longa td {
+      break-inside: auto;
+      page-break-inside: auto;
     }
 
     .momento-plataforma td img {
-      max-width: 100%;
+      max-width: 92%;
+      max-height: 55mm;
+      width: auto;
       height: auto;
       display: block;
-      margin: 8px auto;
+      margin: 10px auto;
+      border: 1px solid #e2e8f0;
       border-radius: 4px;
+      break-inside: avoid;
+    }
+
+    /* Imagens soltas inseridas no conteúdo dos planos */
+    .conteudo p > img,
+    .conteudo li > img,
+    .conteudo blockquote > img {
+      max-width: 78%;
+      max-height: 68mm;
+      width: auto;
+      height: auto;
+      display: block;
+      margin: 18px auto;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      break-inside: avoid;
+    }
+
+    /* Modo compacto acionado automaticamente para evitar página final órfã */
+    body.modo-compacto {
+      font-size: 9.5pt;
+      line-height: 1.45;
+    }
+
+    body.modo-compacto .secao-header {
+      margin: 14px 0 6px 0;
+    }
+
+    body.modo-compacto p {
+      margin-bottom: 7px;
     }
   </style>
 </head>
@@ -363,6 +427,11 @@
             <div class="secao-header"><span class="pill">Recursos e materiais</span></div>
             {{ s.recursos | safe }}
             {% endif %}
+
+            <!-- Aviso de gestão de tempo -->
+            <p class="aviso-tempo">
+              <strong>Gestão do tempo:</strong> as sugestões de tempo das etapas somam <strong>40 minutos</strong>; os outros <strong>10 minutos</strong> são reservados para a gestão de sala de aula (organização da turma, acolhimento e transições).
+            </p>
 
             <!-- Aquecimento -->
             {% if s.aquecimento %}
